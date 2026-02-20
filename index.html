@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <!-- 針對 iOS 與行動裝置最佳化，禁止縮放，體驗更像原生 App -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>起飛與降落警報抑制時間線</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- 引入 html2canvas 函式庫，用於將 HTML 轉換為圖片 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <style>
+    /* iOS 平滑滾動支援 */
+    .scroll-smooth-ios {
+      -webkit-overflow-scrolling: touch;
+    }
+    /* 自訂捲軸樣式 (桌面端呈現用) */
+    .custom-scrollbar::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-track {
+      background: #1e293b; 
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb {
+      background: #475569; 
+      border-radius: 4px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+      background: #64748b; 
+    }
+    /* 動畫效果 */
+    @keyframes fadeInUp {
+      from { opacity: 0; transform: translate(-50%, 10px); }
+      to { opacity: 1; transform: translate(-50%, 0); }
+    }
+    @keyframes fadeInDown {
+      from { opacity: 0; transform: translate(-50%, -10px); }
+      to { opacity: 1; transform: translate(-50%, 0); }
+    }
+    .animate-fade-in-up { animation: fadeInUp 0.3s ease-out forwards; }
+    .animate-fade-in-down { animation: fadeInDown 0.3s ease-out forwards; }
+  </style>
+</head>
+<body class="bg-slate-900 text-slate-200 font-sans h-screen p-2 md:p-6 overflow-hidden" id="mainBody">
+
+  <!-- 加入 id="mainCard" 以便擷取圖片。並在匯出時動態移除 h-full 與 overflow-hidden -->
+  <div id="mainCard" class="max-w-7xl mx-auto w-full bg-slate-800 rounded-xl shadow-2xl overflow-hidden border border-slate-700 flex flex-col h-full">
+    
+    <!-- 標題、切換按鈕與圖例 -->
+    <div class="bg-slate-900 px-4 py-4 md:px-6 md:py-5 border-b border-slate-700 flex flex-col shrink-0">
+      
+      <div class="flex flex-col md:flex-row md:justify-between md:items-center mb-3">
+        <div>
+          <h1 class="text-lg md:text-2xl font-bold text-white tracking-wide" id="mainTitle">警報抑制時間線 (Alerts Inhibited)</h1>
+          <p class="text-xs md:text-sm text-slate-400 mt-1">點擊列表項目可查看詳細條件。支援直向與橫向平滑捲動。</p>
+        </div>
+        
+        <!-- 操作按鈕區 -->
+        <div class="flex flex-wrap items-center gap-2 mt-3 md:mt-0">
+          <!-- 匯出圖片按鈕 -->
+          <button id="btnExport" onclick="exportToImage()" class="flex items-center px-3 py-1.5 rounded-md text-sm font-semibold transition-colors bg-slate-700 text-slate-200 hover:bg-slate-600 hover:text-white border border-slate-500 shadow">
+            <svg class="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+            匯出圖片
+          </button>
+
+          <!-- 起飛/降落 切換開關 -->
+          <div class="flex bg-slate-800 p-1 rounded-lg border border-slate-600 w-max">
+            <button id="btnTakeoff" onclick="switchMode('takeoff')" class="px-4 py-1.5 rounded-md text-sm font-semibold transition-colors bg-blue-600 text-white shadow">起飛 (Takeoff)</button>
+            <button id="btnLanding" onclick="switchMode('landing')" class="px-4 py-1.5 rounded-md text-sm font-semibold transition-colors text-slate-400 hover:text-white">降落 (Landing)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 圖例 -->
+      <div class="flex flex-wrap gap-2 md:gap-3 text-[10px] md:text-xs">
+        <span class="flex items-center"><span class="w-2.5 h-2.5 md:w-3 md:h-3 rounded-full bg-red-500 mr-1 md:mr-1.5"></span>Warning</span>
+        <span class="flex items-center"><span class="w-2.5 h-2.5 md:w-3 md:h-3 rounded-full bg-yellow-500 mr-1 md:mr-1.5"></span>Caution</span>
+        <span class="flex items-center"><span class="w-2.5 h-2.5 md:w-3 md:h-3 rounded-full bg-blue-400 mr-1 md:mr-1.5"></span>Advisory</span>
+        <span class="flex items-center"><span class="w-2.5 h-2.5 md:w-3 md:h-3 rounded-full bg-purple-500 mr-1 md:mr-1.5"></span>TCAS</span>
+        <span class="flex items-center"><span class="w-2.5 h-2.5 md:w-3 md:h-3 rounded-full bg-teal-500 mr-1 md:mr-1.5"></span>PWS</span>
+      </div>
+    </div>
+
+    <!-- 互動式甘特圖表區 -->
+    <div class="overflow-auto relative custom-scrollbar scroll-smooth-ios flex-1 min-h-0" id="scrollContainer">
+      <!-- 固定寬度強制出現水平捲軸 -->
+      <div class="min-w-[1000px] md:min-w-[1300px] pb-10">
+        
+        <!-- 標尺頭部 (Sticky Top) -->
+        <div class="flex border-b border-slate-600 sticky top-0 z-30 bg-slate-800 pt-3 md:pt-5 pb-2 shadow-sm" id="headerRow">
+          <!-- 左側標題固定 (Sticky Left) -->
+          <div class="w-[35%] md:w-[25%] pb-2 pl-3 md:pl-4 text-xs md:text-sm font-bold text-slate-400 tracking-wider flex items-end sticky left-0 z-40 bg-slate-800 border-r border-slate-700 shadow-[4px_0_6px_-1px_rgba(0,0,0,0.1)]">
+            警報項目 (Alert Name)
+          </div>
+          <!-- 右側時間線階段將由 JS 產生 -->
+          <div class="w-[65%] md:w-[75%] relative h-10 md:h-14" id="phasesContainer"></div>
+        </div>
+
+        <!-- 資料行與背景格線 -->
+        <div class="relative">
+          <!-- 背景垂直虛線 -->
+          <div class="absolute top-0 bottom-0 right-0 w-[65%] md:w-[75%] pointer-events-none z-0" id="gridLinesContainer"></div>
+          
+          <!-- 警報項目列表 -->
+          <div class="space-y-1 relative z-10" id="alertsContainer"></div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- 懸浮提示卡 (預設隱藏) -->
+  <div id="tooltip" class="fixed left-1/2 w-[95%] max-w-2xl bg-slate-800 border border-slate-500 rounded-xl shadow-2xl z-50 p-4 md:p-5 hidden transition-all" style="transform: translateX(-50%);">
+    <div class="flex items-start justify-between mb-2 md:mb-3">
+      <div>
+        <span id="tooltipType" class="inline-block px-2.5 py-1 rounded text-[10px] md:text-xs font-bold text-white mb-2"></span>
+        <h3 id="tooltipName" class="text-lg md:text-xl font-bold text-white leading-tight"></h3>
+      </div>
+      <!-- 關閉按鈕 -->
+      <button onclick="closeTooltip(event)" class="text-slate-400 hover:text-white p-1 rounded-md bg-slate-700/50 hover:bg-slate-700 active:bg-slate-600">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+      </button>
+    </div>
+    
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-4 text-xs md:text-sm mt-2 md:mt-3">
+      <div class="bg-slate-900/60 p-3 md:p-3.5 rounded-lg border border-slate-700">
+        <span class="block text-slate-400 font-semibold mb-1 text-[10px] md:text-xs uppercase tracking-wider">For Message</span>
+        <p id="tooltipMessage" class="text-slate-200"></p>
+      </div>
+      
+      <div class="space-y-2 md:space-y-3">
+        <div class="bg-slate-900/60 p-2 md:p-3 rounded-lg border border-slate-700 flex flex-col justify-center">
+          <span class="text-emerald-400 font-semibold mb-0.5 md:mb-1 flex items-center text-[10px] md:text-xs uppercase tracking-wider">
+            <svg class="w-3.5 h-3.5 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+            Inhibit Begins
+          </span>
+          <p id="tooltipBegin" class="text-slate-200 font-medium"></p>
+        </div>
+        
+        <div class="bg-slate-900/60 p-2 md:p-3 rounded-lg border border-slate-700 flex flex-col justify-center">
+          <span class="text-rose-400 font-semibold mb-0.5 md:mb-1 flex items-center text-[10px] md:text-xs uppercase tracking-wider">
+            <svg class="w-3.5 h-3.5 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z"></path></svg>
+            Inhibit Ends
+          </span>
+          <p id="tooltipEnd" class="text-slate-200 font-medium"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 資料與互動邏輯 -->
+  <script>
+    // === 起飛資料 (Takeoff) ===
+    const takeoffPhases = [
+      { label: "引擎啟動", pos: 0 }, { label: "起飛推力", pos: 5 }, { label: "80節", pos: 10 },
+      { label: "100節", pos: 15 }, { label: "V1", pos: 20 }, { label: "升空", pos: 25 },
+      { label: "50呎 RA", pos: 32 }, { label: "400呎 RA", pos: 42 }, { label: "500呎 RA", pos: 50 },
+      { label: "800呎 RA", pos: 62 }, { label: "1000呎 RA", pos: 72 }, { label: "1100呎 RA", pos: 78 },
+      { label: "1200呎 RA", pos: 84 }, { label: "時間延遲", pos: 93 }, { label: "進場", pos: 100 }
+    ];
+
+    const takeoffAlerts = [
+      { id: 1, name: "STATUS cue", message: "All EICAS new status messages", begin: "Engine start", end: "30 minutes after lift-off", startPos: 0, endPos: 93, color: "bg-slate-500", type: "Status" },
+      { id: 2, name: "Low Chime", message: "Attendant call", begin: "Any engine in takeoff thrust range", end: "800 feet radio altitude", startPos: 5, endPos: 62, color: "bg-gray-500", type: "Comm" },
+      { id: 3, name: "EICAS ENG FAIL", message: "Message is inhibited (Caution)", begin: "On ground", end: "Lift-off", startPos: 0, endPos: 25, color: "bg-yellow-500", type: "Caution" },
+      { id: 4, name: "TCAS OFF", message: "Message is inhibited (Advisory)", begin: "On ground", end: "400 feet radio altitude", startPos: 0, endPos: 42, color: "bg-blue-400", type: "Advisory" },
+      { id: 5, name: "TCAS TA voice alerts", message: "TCAS TAs", begin: "On ground", end: "Approximately 500 feet radio altitude", startPos: 0, endPos: 50, color: "bg-purple-500", type: "TCAS" },
+      { id: 6, name: "All TCAS RAs", message: "inhibited When RA selected on panel, TCAS switches to TA only mode...", begin: "On ground", end: "Approximately 1,000 feet radio altitude", startPos: 0, endPos: 72, color: "bg-purple-500", type: "TCAS" },
+      { id: 7, name: "TCAS DESCEND RAs", message: "Alerts are inhibited", begin: "On ground", end: "Approximately 1,100 feet radio altitude", startPos: 0, endPos: 78, color: "bg-purple-500", type: "TCAS" },
+      { id: 8, name: "Master Caution / Beeper", message: "New EICAS caution messages", begin: "80 knots airspeed", end: "400 ft RA or 20s after rotation (If RTO >80kts, until <75kts)", startPos: 10, endPos: 42, color: "bg-yellow-500", type: "Caution" },
+      { id: 9, name: "PWS Caution WINDSHEAR SYS", message: "Messages are inhibited", begin: "80 knots airspeed", end: "400 feet radio altitude", startPos: 10, endPos: 42, color: "bg-teal-500", type: "PWS" },
+      { id: 10, name: "New PWS warning alerts", message: "Messages are inhibited", begin: "100 knots airspeed", end: "50 feet radio altitude", startPos: 15, endPos: 32, color: "bg-red-500", type: "Warning" },
+      { id: 11, name: "Master Warning / Bell (FIRE)", message: "New EICAS warning messages FIRE", begin: "V1", end: "400 ft RA or 25s after V1, whichever occurs first.", startPos: 20, endPos: 42, color: "bg-red-600", type: "Warning" },
+      { id: 12, name: "Master Warning / Siren", message: "New EICAS warning messages except: CONFIG GEAR, FIRE", begin: "V1", end: "400 ft RA or 25s after V1, whichever occurs first.", startPos: 20, endPos: 42, color: "bg-red-600", type: "Warning" },
+      { id: 13, name: "EICAS CONFIG GEAR", message: "EICAS warning message CONFIG GEAR", begin: "Lift-off", end: "800 ft RA or 140s after nose gear strut lift-off.", startPos: 25, endPos: 62, color: "bg-red-600", type: "Warning" },
+      { id: 14, name: "FUEL TANK/ENG", message: "Message is inhibited (if condition occurs after lift-off)", begin: "Lift-off", end: "Approximately eight minutes after lift-off", startPos: 25, endPos: 93, color: "bg-blue-400", type: "Advisory" },
+      { id: 15, name: "All PWS alerts", message: "Messages are inhibited", begin: "1,200 feet radio altitude", end: "Approach", startPos: 84, endPos: 100, color: "bg-teal-500", type: "PWS" }
+    ];
+
+    // === 降落資料 (Landing) ===
+    const landingPhases = [
+      { label: "2300呎 RA", pos: 0 }, { label: "1500呎 RA", pos: 10 }, { label: "1200呎 RA", pos: 20 },
+      { label: "1100呎 RA", pos: 30 }, { label: "1000呎 RA", pos: 40 }, { label: "800呎 RA", pos: 50 },
+      { label: "500呎 RA", pos: 60 }, { label: "400呎 RA", pos: 70 }, { label: "50呎 RA", pos: 80 },
+      { label: "著地", pos: 85 }, { label: "100節", pos: 92 }, { label: "80節", pos: 100 }
+    ];
+
+    const landingAlerts = [
+      { id: 21, name: "All PWS alerts", message: "Alerts are inhibited", begin: "2,300 feet radio altitude", end: "1,200 feet radio altitude", startPos: 0, endPos: 20, color: "bg-teal-500", type: "PWS" },
+      { id: 22, name: "TCAS INCREASE DESCENT RAs", message: "Alerts are inhibited", begin: "Approximately 1,500 feet radio altitude", end: "Go-around at approximately 1,500 feet radio altitude", startPos: 10, endPos: 100, color: "bg-purple-500", type: "TCAS" },
+      { id: 23, name: "TCAS DESCEND RAs", message: "Alerts are inhibited", begin: "Approximately 1,100 feet radio altitude", end: "Go-around at approximately 1,100 feet radio altitude", startPos: 30, endPos: 100, color: "bg-purple-500", type: "TCAS" },
+      { id: 24, name: "All TCAS RAs", message: "Alerts are inhibited When RA selected on panel, TCAS switches to TA only mode...", begin: "Approximately 1,000 feet radio altitude", end: "Go-around at approximately 1,000 feet radio altitude", startPos: 40, endPos: 100, color: "bg-purple-500", type: "TCAS" },
+      { id: 25, name: "STATUS cue", message: "All EICAS status messages", begin: "800 feet radio altitude", end: "80 knots airspeed", startPos: 50, endPos: 100, color: "bg-slate-500", type: "Status" },
+      { id: 26, name: "Low chime", message: "Attendant call", begin: "800 ft radio altitude", end: "80 knots airspeed", startPos: 50, endPos: 100, color: "bg-gray-500", type: "Comm" },
+      { id: 27, name: "TCAS voice alerts", message: "TCAS TAs", begin: "Approximately 500 feet radio altitude", end: "Go-around at approximately 500 feet radio altitude", startPos: 60, endPos: 100, color: "bg-purple-500", type: "TCAS" },
+      { id: 28, name: "New PWS caution alerts", message: "Alerts are inhibited", begin: "400 feet radio altitude", end: "80 knots airspeed", startPos: 70, endPos: 100, color: "bg-teal-500", type: "PWS" },
+      { id: 29, name: "EICAS WINDSHEAR SYS", message: "Message is inhibited", begin: "400 feet radio altitude", end: "80 knots airspeed", startPos: 70, endPos: 100, color: "bg-teal-500", type: "Caution" },
+      { id: 30, name: "EICAS TCAS OFF", message: "Message is inhibited", begin: "400 feet radio altitude", end: "Go-around at 400 feet radio altitude", startPos: 70, endPos: 100, color: "bg-blue-400", type: "Advisory" },
+      { id: 31, name: "New PWS warning alerts", message: "Alerts are inhibited", begin: "50 feet radio altitude", end: "100 knots airspeed", startPos: 80, endPos: 92, color: "bg-red-500", type: "Warning" }
+    ];
+
+    let currentMode = 'takeoff';
+    let currentAlertsData = takeoffAlerts;
+
+    // 切換模式邏輯
+    function switchMode(mode) {
+      currentMode = mode;
+      const btnTakeoff = document.getElementById('btnTakeoff');
+      const btnLanding = document.getElementById('btnLanding');
+      
+      // 更新按鈕樣式
+      if (mode === 'takeoff') {
+        btnTakeoff.className = "px-4 py-1.5 rounded-md text-sm font-semibold transition-colors bg-blue-600 text-white shadow";
+        btnLanding.className = "px-4 py-1.5 rounded-md text-sm font-semibold transition-colors text-slate-400 hover:text-white";
+        currentAlertsData = takeoffAlerts;
+        document.getElementById('mainTitle').innerText = "起飛警報抑制 (Takeoff Alerts Inhibited)";
+      } else {
+        btnLanding.className = "px-4 py-1.5 rounded-md text-sm font-semibold transition-colors bg-blue-600 text-white shadow";
+        btnTakeoff.className = "px-4 py-1.5 rounded-md text-sm font-semibold transition-colors text-slate-400 hover:text-white";
+        currentAlertsData = landingAlerts;
+        document.getElementById('mainTitle').innerText = "降落警報抑制 (Landing Alerts Inhibited)";
+      }
+      
+      // 關閉目前開啟的 tooltip 並重新繪製圖表
+      closeTooltip();
+      renderChart();
+    }
+
+    // 繪製圖表
+    function renderChart() {
+      const phasesContainer = document.getElementById('phasesContainer');
+      const gridLinesContainer = document.getElementById('gridLinesContainer');
+      const alertsContainer = document.getElementById('alertsContainer');
+
+      // 清空容器
+      phasesContainer.innerHTML = '';
+      gridLinesContainer.innerHTML = '';
+      alertsContainer.innerHTML = '';
+
+      const phasesData = currentMode === 'takeoff' ? takeoffPhases : landingPhases;
+
+      // 產生階段標籤與垂直虛線
+      phasesData.forEach((phase, index) => {
+        // 標題交錯顯示避免重疊
+        const isEven = index % 2 === 0;
+        const textClass = isEven ? 'mb-1' : 'mb-5 md:mb-7';
+        const lineClass = isEven ? 'h-1 md:h-2' : 'h-6 md:h-8 absolute bottom-0 -z-10';
+        
+        phasesContainer.innerHTML += `
+          <div class="absolute bottom-0 flex flex-col items-center" style="left: ${phase.pos}%; transform: translateX(-50%);">
+            <span class="text-[9px] md:text-[11px] font-semibold text-slate-300 whitespace-nowrap ${textClass}">${phase.label}</span>
+            <div class="w-px bg-slate-500 ${lineClass}"></div>
+          </div>
+        `;
+
+        gridLinesContainer.innerHTML += `
+          <div class="absolute top-0 bottom-0 w-px bg-slate-700/50 border-r border-dashed border-slate-600/30" style="left: ${phase.pos}%"></div>
+        `;
+      });
+
+      // 產生每一列警報項目
+      currentAlertsData.forEach(alert => {
+        const itemHtml = `
+          <div class="flex items-center group cursor-pointer hover:bg-slate-700/60 active:bg-slate-600/80 rounded-lg transition-colors" onclick="openTooltip(event, ${alert.id})">
+            <!-- 左側名稱 -->
+            <div class="w-[35%] md:w-[25%] py-2 pl-3 md:pl-4 pr-1 md:pr-2 flex items-center sticky left-0 z-20 bg-slate-800 group-hover:bg-slate-700 border-r border-slate-700/50 shadow-[4px_0_6px_-1px_rgba(0,0,0,0.1)] transition-colors">
+              <span class="w-2 md:w-2.5 h-2 md:h-2.5 rounded-full flex-shrink-0 mr-2 md:mr-3 ${alert.color}"></span>
+              <span class="text-[11px] md:text-sm font-medium text-slate-200 group-hover:text-white transition-colors truncate">${alert.name}</span>
+            </div>
+            
+            <!-- 右側時間條 -->
+            <div class="w-[65%] md:w-[75%] py-2 relative h-8 md:h-10">
+              <div class="absolute top-1/2 -translate-y-1/2 h-3.5 md:h-5 rounded shadow-sm opacity-90 transition-all duration-300 group-hover:opacity-100 group-hover:h-5 md:group-hover:h-6 group-hover:shadow-lg ${alert.color}" 
+                   style="left: ${alert.startPos}%; width: ${alert.endPos - alert.startPos}%; min-width: 4px;">
+              </div>
+            </div>
+          </div>
+        `;
+        alertsContainer.innerHTML += itemHtml;
+      });
+    }
+
+    // Tooltip 控制邏輯
+    const tooltip = document.getElementById('tooltip');
+    
+    function openTooltip(event, alertId) {
+      event.stopPropagation();
+      const alert = currentAlertsData.find(a => a.id === alertId);
+      if(!alert) return;
+
+      // 更新內容
+      document.getElementById('tooltipType').className = `inline-block px-2 md:px-2.5 py-0.5 md:py-1 rounded text-[10px] md:text-xs font-bold text-white mb-2 ${alert.color}`;
+      document.getElementById('tooltipType').innerText = `${alert.type} Alert`;
+      document.getElementById('tooltipName').innerText = alert.name;
+      document.getElementById('tooltipMessage').innerText = alert.message;
+      document.getElementById('tooltipBegin').innerText = alert.begin;
+      document.getElementById('tooltipEnd').innerText = alert.end;
+
+      // 判斷點擊位置決定 tooltip 顯示在上方還是下方
+      const clickY = event.clientY || (event.touches ? event.touches[0].clientY : 0);
+      const isBottomHalf = clickY > window.innerHeight / 2;
+
+      tooltip.classList.remove('hidden', 'top-4', 'bottom-4', 'top-6', 'bottom-6', 'animate-fade-in-down', 'animate-fade-in-up');
+      
+      if (isBottomHalf) {
+        tooltip.classList.add('top-4', 'md:top-6', 'animate-fade-in-down');
+      } else {
+        tooltip.classList.add('bottom-4', 'md:bottom-6', 'animate-fade-in-up');
+      }
+    }
+
+    function closeTooltip(event) {
+      if(event) event.stopPropagation();
+      tooltip.classList.add('hidden');
+    }
+
+    // 點擊背景空白處自動關閉提示卡
+    document.addEventListener('click', function(event) {
+      const isClickInsideTooltip = tooltip.contains(event.target);
+      if (!isClickInsideTooltip && !tooltip.classList.contains('hidden')) {
+        closeTooltip();
+      }
+    });
+
+    // === 圖片匯出核心邏輯 (全面不裁切版) ===
+    async function exportToImage() {
+      const btn = document.getElementById('btnExport');
+      const originalHtml = btn.innerHTML;
+      
+      // 更新按鈕狀態為處理中
+      btn.innerHTML = `
+        <svg class="animate-spin -ml-1 mr-2 h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+        </svg>
+        處理中...
+      `;
+      btn.disabled = true;
+      closeTooltip();
+
+      const mainBody = document.getElementById('mainBody');
+      const mainCard = document.getElementById('mainCard');
+      const scrollContainer = document.getElementById('scrollContainer');
+
+      // 記住原始的捲動位置
+      const originalScrollLeft = scrollContainer.scrollLeft;
+      const originalScrollTop = scrollContainer.scrollTop;
+
+      // 重置捲動位置到最左上角，避免截圖出現偏移或 sticky 錯位
+      scrollContainer.scrollLeft = 0;
+      scrollContainer.scrollTop = 0;
+
+      // 步驟 1：解除網頁本體與卡片容器的所有尺寸限制，讓它完全攤開
+      mainBody.classList.remove('h-screen', 'overflow-hidden');
+      mainCard.classList.remove('h-full', 'overflow-hidden', 'max-w-7xl');
+      scrollContainer.classList.remove('overflow-auto', 'flex-1', 'min-h-0');
+
+      // 強制將卡片寬度設定為「展開後的實際大小」
+      const trueWidth = scrollContainer.scrollWidth;
+      mainCard.style.width = trueWidth + 'px';
+      mainCard.style.maxWidth = 'none'; // 解除 Tailwind 最大寬度限制
+
+      // 暫停一小段時間確保瀏覽器重新排版 (Reflow)
+      await new Promise(resolve => setTimeout(resolve, 300));
+
+      try {
+        // 呼叫 html2canvas，明確指定展開後的真實寬高
+        const canvas = await html2canvas(mainCard, {
+          scale: 2, // 提高匯出圖片的解析度
+          backgroundColor: '#0f172a', // 對應 Tailwind bg-slate-900 背景色
+          width: mainCard.scrollWidth,
+          height: mainCard.scrollHeight,
+          windowWidth: mainCard.scrollWidth + 100, // 給予充足的虛擬視窗寬高避免裁切
+          windowHeight: mainCard.scrollHeight + 100,
+          useCORS: true,
+          logging: false
+        });
+
+        // 產生圖片下載連結
+        const link = document.createElement('a');
+        const fileName = currentMode === 'takeoff' ? 'Takeoff_Alerts.png' : 'Landing_Alerts.png';
+        link.download = fileName;
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+      } catch (error) {
+        console.error("圖片匯出失敗:", error);
+        alert("匯出圖片時發生錯誤，請稍後再試。");
+      } finally {
+        // 步驟 2：還原所有的樣式限制與捲軸位置
+        mainBody.classList.add('h-screen', 'overflow-hidden');
+        mainCard.classList.add('h-full', 'overflow-hidden', 'max-w-7xl');
+        scrollContainer.classList.add('overflow-auto', 'flex-1', 'min-h-0');
+        
+        mainCard.style.width = '';
+        mainCard.style.maxWidth = '';
+
+        scrollContainer.scrollLeft = originalScrollLeft;
+        scrollContainer.scrollTop = originalScrollTop;
+
+        // 恢復按鈕狀態
+        btn.innerHTML = originalHtml;
+        btn.disabled = false;
+      }
+    }
+
+    // 頁面載入時預設顯示起飛圖表
+    window.onload = () => switchMode('takeoff');
+  </script>
+</body>
+</html>
